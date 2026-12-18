@@ -244,7 +244,7 @@ public class MainActivity extends Activity {
     /* ---------- modern glass home screen ---------- */
     /* ---------- phone / tablet as PC webcam and microphone ---------- */
     class MediaHub {
-        volatile boolean cam, mic, on, conn; volatile String status = "Off"; volatile float level;
+        volatile boolean cam, mic, on, conn; volatile String status = "Off", pcMsg = ""; volatile float level; volatile long lastFrame; SurfaceTexture stex;
         Camera camera; int camId = 0, pw, ph, res = 1; boolean front = false, mirror = true;
         AudioRecord rec; Thread netT, micT; long lastPrev;
         final LinkedBlockingQueue<byte[]> q = new LinkedBlockingQueue<byte[]>(); final java.util.concurrent.atomic.AtomicInteger vq = new java.util.concurrent.atomic.AtomicInteger();
@@ -265,12 +265,14 @@ public class MainActivity extends Activity {
                         if (host.length() == 0) { status = "Enter the PC address first (Connect tile)"; Thread.sleep(1500); continue; }
                         status = "Connecting to the PC..."; s = new Socket(); s.connect(new InetSocketAddress(host, 8767), 4000); s.setTcpNoDelay(true); s.setSoTimeout(4000);
                         OutputStream o = s.getOutputStream(); o.write(("AUTH " + sp.getString("pin", "") + "\n").getBytes("UTF-8")); o.flush();
-                        String rp = new BufferedReader(new InputStreamReader(s.getInputStream())).readLine();
+                        final BufferedReader br = new BufferedReader(new InputStreamReader(s.getInputStream())); String rp = br.readLine();
                         if (!"OK".equals(rp)) { status = "Wrong PIN"; Thread.sleep(2500); continue; }
+                        s.setSoTimeout(0); pcMsg = "";
+                        Thread rt = new Thread(new Runnable() { public void run() { try { String ln; while ((ln = br.readLine()) != null) if (ln.startsWith("INFO ")) pcMsg = ln.substring(5); } catch (Exception e) { } } }); rt.setDaemon(true); rt.start();
                         status = "Streaming to the PC"; q.clear(); vq.set(0); conn = true;
                         while (on && (cam || mic)) { byte[] p = q.poll(400, TimeUnit.MILLISECONDS); if (p != null) { if (p[0] == 'V') vq.decrementAndGet(); o.write(p); o.flush(); } }
                     } catch (InterruptedException ie) { break; } catch (Exception e) { status = "PC not reachable - is LinkHub running on the PC?"; }
-                    finally { conn = false; try { if (s != null) s.close(); } catch (Exception e) { } }
+                    finally { conn = false; pcMsg = ""; try { if (s != null) s.close(); } catch (Exception e) { } }
                     try { Thread.sleep(1500); } catch (InterruptedException ie) { break; }
                 }
             } });
@@ -301,9 +303,10 @@ public class MainActivity extends Activity {
                 if (fr != null) p.setPreviewFpsRange(fr[0], fr[1]);
                 if (p.getSupportedFocusModes() != null && p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO)) p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
                 camera.setParameters(p); Camera.Size cs = camera.getParameters().getPreviewSize(); pw = cs.width; ph = cs.height;
-                camera.setPreviewTexture(new SurfaceTexture(10)); int sz = pw * ph * 3 / 2; for (int i = 0; i < 3; i++) camera.addCallbackBuffer(new byte[sz]);
+                stex = new SurfaceTexture(10); camera.setPreviewTexture(stex); int sz = pw * ph * 3 / 2; for (int i = 0; i < 3; i++) camera.addCallbackBuffer(new byte[sz]);
                 camera.setPreviewCallbackWithBuffer(new Camera.PreviewCallback() {
                     public void onPreviewFrame(final byte[] d, final Camera c) {
+                        lastFrame = System.currentTimeMillis();
                         if (!cam || !busy.compareAndSet(false, true)) { try { c.addCallbackBuffer(d); } catch (Exception e) { } return; }
                         final int w = pw, h = ph, rot = rotNow(); final boolean mir = front && mirror;
                         ex.execute(new Runnable() { public void run() {
@@ -315,7 +318,7 @@ public class MainActivity extends Activity {
                         } });
                     }
                 });
-                camera.startPreview(); cam = true; startNet(); if (!conn) status = "Connecting to the PC...";
+                camera.startPreview(); cam = true; lastFrame = System.currentTimeMillis(); startNet(); if (!conn) status = "Connecting to the PC...";
             } catch (Exception e) { status = "Camera error: " + e.getMessage(); stopCam(); }
         }
         void preview(byte[] jpg, int rot, boolean mir) {
@@ -327,6 +330,7 @@ public class MainActivity extends Activity {
         void stopCam() {
             cam = false; Camera c = camera; camera = null;
             if (c != null) { try { c.setPreviewCallbackWithBuffer(null); c.stopPreview(); } catch (Exception e) { } try { c.release(); } catch (Exception e) { } }
+            if (stex != null) { try { stex.release(); } catch (Exception e) { } stex = null; }
             maybeStop();
         }
         void startMic() {
@@ -387,7 +391,8 @@ public class MainActivity extends Activity {
         }
         void setPreview(Bitmap b) { Bitmap old = cur; cur = b; iv.setImageBitmap(b); if (old != null && old != b) old.recycle(); }
         void refresh() {
-            MediaHub h = media; tvS.setText(h.cam || h.mic ? h.status : "Switch the camera or the microphone on");
+            MediaHub h = media; String pm = h.pcMsg; tvS.setText(h.cam || h.mic ? h.status + (pm != null && pm.length() > 0 && !"OK".equals(pm) ? "\nPC says: " + pm : "") : "Switch the camera or the microphone on");
+            if (h.cam && System.currentTimeMillis() - h.lastFrame > 3500) { h.startCam(); h.status = "Camera restarted"; }
             bC.setText("Camera: " + (h.cam ? "ON  (tap to stop)" : "OFF  (tap to start)")); sty(bC, h.cam);
             bM.setText("Microphone: " + (h.mic ? "ON  (tap to stop)" : "OFF  (tap to start)")); sty(bM, h.mic);
             bF.setText("Lens: " + (h.front ? "Front" : "Back") + "  (tap to flip)"); bQ.setText("Quality: " + new String[]{"480p", "720p", "1080p"}[h.res]); bK.setText("Mirror front camera: " + (h.mirror ? "ON" : "OFF"));
