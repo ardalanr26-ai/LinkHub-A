@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.keydeck'
+    compileSdk 34
+    defaultConfig { applicationId 'com.linkhub.app'; minSdk 24; targetSdk 34; versionCode 5; versionName '2.3' }
+    signingConfigs {
+        debug {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
